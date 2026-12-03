@@ -191,15 +191,16 @@ export function bindKeyboardListeners() {
   });
 }
 
-export function pollKeyboard(onlineMode: boolean) {
+export function pollKeyboard(singleHumanMode: boolean, botSlots?: boolean[]) {
   KB_MAP.forEach((m, i) => {
-    if (onlineMode && i !== 0) return;
+    if (singleHumanMode && i !== 0) return;
+    if (botSlots && botSlots[i]) return;
     let x = (keys[m.r] ? 1 : 0) - (keys[m.l] ? 1 : 0);
     let y = (keys[m.d] ? 1 : 0) - (keys[m.u] ? 1 : 0);
     let a = !!(keys[m.a] || keys[m.a2]);
     let j = !!keys[m.j];
-    // In online mode (1 player per device), accept BOTH WASD and Arrow keys comfortably
-    if (onlineMode && i === 0) {
+    // When only one local/online human plays on this device, accept BOTH WASD and Arrow keys comfortably
+    if (singleHumanMode && i === 0) {
       const m2 = KB_MAP[1];
       const x2 = (keys[m2.r] ? 1 : 0) - (keys[m2.l] ? 1 : 0);
       const y2 = (keys[m2.d] ? 1 : 0) - (keys[m2.u] ? 1 : 0);

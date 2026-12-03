@@ -1,4 +1,5 @@
 import { PartyAudio } from './audio';
+import { resetBotStates, stepVsBotInput } from './botAI';
 import { hexToRgba, PartyEconomy } from './economy';
 import {
   ARENA_H,
@@ -40,7 +41,7 @@ import {
 
 const W = ARENA_W;
 const H = ARENA_H;
-const GRAV = 0.55;
+const GRAV = 0.72;
 
 const WD: Record<WeaponId, { cd: number; dur: number; hit?: number }> = {
   fist: { cd: 16, dur: 10, hit: 4 },
@@ -449,6 +450,7 @@ export class FightEngine {
   private over = false;
   private lavaY = 760;
   private crateT = 0;
+  private bots: boolean[] = [false, false, false, false];
   private cfg: { n: number; rounds: number; weps: WeaponChoice[]; rndMap: boolean; loot: boolean } = {
     n: 2,
     rounds: 3,
@@ -467,13 +469,15 @@ export class FightEngine {
     weps: WeaponChoice[],
     loot: boolean,
     netRole: 'host' | 'guest' | null,
-    callbacks: FightCallbacks
+    callbacks: FightCallbacks,
+    bots?: boolean[]
   ) {
     this.stop();
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.callbacks = callbacks;
     this.netRole = netRole;
+    this.bots = [0, 1, 2, 3].map((i) => !!bots?.[i]);
 
     const rm = map === 'random';
     this.setMap(rm ? randomMapKey() : map);
@@ -556,7 +560,7 @@ export class FightEngine {
       hp: 100,
       alive: true,
       ground: false,
-      jumps: 0,
+      jumps: 2,
       jh: false,
       highJ: false,
       coyoteT: 0,
@@ -597,6 +601,7 @@ export class FightEngine {
 
   private newRound() {
     resetInputs();
+    resetBotStates();
     if (this.cfg.rndMap) this.setMap(randomMapKey());
     this.beams = [];
     this.proj = [];
@@ -1090,6 +1095,8 @@ export class FightEngine {
 
   private moveBody(o: { x: number; y: number; vx: number; vy: number; hw: number; hh: number; ground?: boolean; jumps?: number; dropT?: number; bounce?: boolean; index?: number }) {
     const pls = this.getAllPlatforms();
+    const isFighter = typeof o.index === 'number';
+    const isOneWay = (p: [number, number, number, number]) => isFighter && p[3] <= 34 && p[1] < H - 100;
     const steps = Math.min(10, Math.max(1, Math.ceil(Math.max(Math.abs(o.vx), Math.abs(o.vy)) / 5)));
     let dx = o.vx / steps;
     let dy = o.vy / steps;
@@ -1104,7 +1111,24 @@ export class FightEngine {
     for (let s = 0; s < steps; s++) {
       o.x += dx;
       for (const p of pls) {
+        if (isOneWay(p)) continue;
         if (this.ov(o, p)) {
+          // Forgiving auto ledge step-up onto solid cars, crates, buses & containers
+          const footPen = o.y + o.hh - p[1];
+          if (isFighter && o.vy >= -2.5 && footPen > 0 && footPen <= 16) {
+            const prevY = o.y;
+            o.y = p[1] - o.hh;
+            const blockedAbove = pls.some((op) => op !== p && !isOneWay(op) && this.ov(o, op));
+            if (!blockedAbove) {
+              hitGround = true;
+              if (o.vy > 0) {
+                o.vy = 0;
+                dy = 0;
+              }
+              continue;
+            }
+            o.y = prevY;
+          }
           if (dx > 0 || (dx === 0 && o.x < p[0] + p[2] / 2)) {
             o.x = p[0] - o.hw;
             wallDir = 1;
@@ -1140,53 +1164,75 @@ export class FightEngine {
       }
 
       for (const p of pls) {
-        if (this.ov(o, p)) {
-          if (prevBottom <= p[1] + 10 && o.vy >= 0) {
+        if (!this.ov(o, p)) continue;
+        if (isOneWay(p)) {
+          if (prevBottom <= p[1] + 15 && o.vy >= 0 && (o.dropT || 0) <= 0) {
             o.y = p[1] - o.hh;
             hitGround = true;
-            o.vy = o.bounce && Math.abs(o.vy) > 2 ? -o.vy * 0.45 : 0;
-            dy = o.vy / steps;
-          } else if (prevTop >= p[1] + p[3] - 10 && o.vy < 0) {
+            o.vy = 0;
+            dy = 0;
+          }
+          continue;
+        }
+        if (prevBottom <= p[1] + 14 && o.vy >= 0) {
+          o.y = p[1] - o.hh;
+          hitGround = true;
+          o.vy = o.bounce && Math.abs(o.vy) > 2 ? -o.vy * 0.45 : 0;
+          dy = o.vy / steps;
+        } else if (prevTop >= p[1] + p[3] - 10 && o.vy < 0) {
+          const clipL = o.x + o.hw - p[0];
+          const clipR = p[0] + p[2] - (o.x - o.hw);
+          if (isFighter && Math.min(clipL, clipR) <= 10) {
+            if (clipL <= clipR) o.x = p[0] - o.hw;
+            else o.x = p[0] + p[2] + o.hw;
+          } else {
             o.y = p[1] + p[3] + o.hh;
             o.vy = o.bounce ? -o.vy * 0.45 : 0;
             dy = o.vy / steps;
-          } else {
-            if (o.x < p[0] + p[2] / 2) {
-              o.x = p[0] - o.hw;
-              wallDir = 1;
-            } else {
-              o.x = p[0] + p[2] + o.hw;
-              wallDir = -1;
-            }
-            o.vx = o.bounce ? -o.vx * 0.5 : 0;
-            dx = o.vx / steps;
           }
+        } else {
+          if (o.x < p[0] + p[2] / 2) {
+            o.x = p[0] - o.hw;
+            wallDir = 1;
+          } else {
+            o.x = p[0] + p[2] + o.hw;
+            wallDir = -1;
+          }
+          o.vx = o.bounce ? -o.vx * 0.5 : 0;
+          dx = o.vx / steps;
         }
       }
     }
 
-    // Final minimum-penetration push-out guarantee for all solid structures
+    // Final minimum-penetration push-out guarantee for solid structures
     for (const p of pls) {
-      if (this.ov(o, p)) {
-        const penLeft = o.x + o.hw - p[0];
-        const penRight = p[0] + p[2] - (o.x - o.hw);
-        const penTop = o.y + o.hh - p[1];
-        const penBot = p[1] + p[3] - (o.y - o.hh);
-        const minPen = Math.min(penLeft, penRight, penTop, penBot);
-        if (minPen === penTop) {
+      if (!this.ov(o, p)) continue;
+      if (isOneWay(p)) {
+        if ((o.dropT || 0) <= 0 && o.vy >= 0 && o.y + o.hh - p[1] <= 15) {
           o.y = p[1] - o.hh;
           if (o.vy > 0) o.vy = 0;
           hitGround = true;
-        } else if (minPen === penBot) {
-          o.y = p[1] + p[3] + o.hh;
-          if (o.vy < 0) o.vy = 0;
-        } else if (minPen === penLeft) {
-          o.x = p[0] - o.hw;
-          if (o.vx > 0) o.vx = 0;
-        } else {
-          o.x = p[0] + p[2] + o.hw;
-          if (o.vx < 0) o.vx = 0;
         }
+        continue;
+      }
+      const penLeft = o.x + o.hw - p[0];
+      const penRight = p[0] + p[2] - (o.x - o.hw);
+      const penTop = o.y + o.hh - p[1];
+      const penBot = p[1] + p[3] - (o.y - o.hh);
+      const minPen = Math.min(penLeft, penRight, penTop, penBot);
+      if (minPen === penTop) {
+        o.y = p[1] - o.hh;
+        if (o.vy > 0) o.vy = 0;
+        hitGround = true;
+      } else if (minPen === penBot) {
+        o.y = p[1] + p[3] + o.hh;
+        if (o.vy < 0) o.vy = 0;
+      } else if (minPen === penLeft) {
+        o.x = p[0] - o.hw;
+        if (o.vx > 0) o.vx = 0;
+      } else {
+        o.x = p[0] + p[2] + o.hw;
+        if (o.vx < 0) o.vx = 0;
       }
     }
 
@@ -1493,8 +1539,8 @@ export class FightEngine {
         const pvy = f.vy;
         this.moveBody(f);
         if (f.ground) {
-          f.jumps = 1;
-          f.coyoteT = 6;
+          f.jumps = 2;
+          f.coyoteT = 9;
         } else {
           f.coyoteT = Math.max(0, (f.coyoteT || 0) - 1);
         }
@@ -1577,15 +1623,35 @@ export class FightEngine {
         });
       }
 
+      if (this.netRole !== 'guest') {
+        for (const f of this.fs) {
+          if (f.alive && this.bots[f.index]) {
+            stepVsBotInput({
+              bot: f,
+              fighters: this.fs,
+              allPlats,
+              crates: this.crates,
+              map: this.M,
+              lavaY: this.lavaY,
+              tick: this.t,
+              arenaW: W,
+              arenaH: H,
+            });
+          }
+        }
+      }
+
       for (const f of this.fs) {
         if (!f.alive) continue;
         const inp = inputPlayers[f.index];
 
-        // Snappy Stick Fight locomotion + fast responsive turns + double jump
-        const cap = f.slow > 0 ? 3.1 : 6.05;
+        // Weighty, grounded Stick Fight locomotion with momentum + crisp pivot braking
+        const cap = f.slow > 0 ? 2.9 : 5.45;
         const isIcy = (this.M.fr || 0.85) > 0.91;
         if (Math.abs(inp.x) > 0.14) {
-          const accel = f.ground ? (isIcy ? 0.88 : 1.32) : 0.86;
+          const reversing = Math.abs(f.vx) > 0.4 && Math.sign(inp.x) !== Math.sign(f.vx);
+          const baseAccel = f.ground ? (isIcy ? 0.52 : 0.68) : 0.46;
+          const accel = reversing ? baseAccel * 1.65 : baseAccel;
           if (inp.x > 0) {
             if (f.vx < cap) f.vx = Math.min(cap, f.vx + inp.x * accel);
           } else {
@@ -1607,17 +1673,31 @@ export class FightEngine {
           if (Math.abs(f.dir - f.fs) < 0.02) f.fs = f.dir;
         }
 
-        // Responsive ground braking vs slick ice vs airy knockback carry
-        const groundDrag = Math.abs(inp.x) > 0.14 ? (isIcy ? 0.96 : 0.90) : (this.M.fr || 0.78);
-        f.vx *= f.ground ? groundDrag : 0.962;
+        // Firm grounded stopping friction vs icy slide vs heavy air momentum
+        const groundDrag = Math.abs(inp.x) > 0.14 ? (isIcy ? 0.96 : 0.90) : (isIcy ? 0.90 : 0.72);
+        f.vx *= f.ground ? groundDrag : 0.966;
 
-        if (inp.y > 0.65) f.dropT = 14;
+        // Smooth drop-through on thin overhead platforms
+        if (inp.y > 0.6) {
+          f.dropT = 16;
+          if (f.ground) {
+            const onOneWay = allPlats.some(
+              (p) => p[3] <= 34 && p[1] < H - 100 && Math.abs(f.y + f.hh - p[1]) <= 4 && f.x + f.hw > p[0] && f.x - f.hw < p[0] + p[2]
+            );
+            if (onOneWay) {
+              f.y += 4;
+              f.vy = Math.max(f.vy, 2.8);
+              f.ground = false;
+              f.coyoteT = 0;
+            }
+          }
+        }
         if (f.dropT > 0) f.dropT--;
 
-        // Double jump + 6-frame coyote time + 7-frame jump buffer + wall jump
+        // Generous double jump + 9-frame coyote time + 10-frame jump buffer + wall jump
         const wantJ = inp.jump;
         if (wantJ && !f.jh) {
-          f.jumpBuf = 7;
+          f.jumpBuf = 10;
         } else if (!wantJ) {
           f.jh = false;
         }
@@ -1626,37 +1706,45 @@ export class FightEngine {
         const wt = this.wallTouch[f.index] || 0;
         const isWallSliding = !f.ground && wt !== 0 && f.vy > 0 && Math.sign(inp.x) === wt;
 
-        if ((f.jumpBuf || 0) > 0 && (f.ground || (f.coyoteT || 0) > 0 || wt !== 0)) {
-          const isWallJump = !f.ground && (f.coyoteT || 0) <= 0 && wt !== 0;
-          if (isWallJump) {
-            f.vy = -13.6 * (this.M.js || 1);
-            f.vx = -wt * 8.4;
+        const canGroundJump = f.ground || (f.coyoteT || 0) > 0;
+        const canWallJump = !canGroundJump && wt !== 0;
+        const canDoubleJump = !canGroundJump && !canWallJump && (f.jumps || 0) > 0;
+
+        if ((f.jumpBuf || 0) > 0 && (canGroundJump || canWallJump || canDoubleJump)) {
+          if (canWallJump) {
+            f.vy = -14.8 * (this.M.js || 1);
+            f.vx = -wt * 8.2;
             f.dir = -wt;
-            f.jumps = 0;
+            f.jumps = 1;
             this.burst(f.x + wt * 11, f.y, '#e4e4e7', 7, 3.2, 14, false);
             this.rings.push({ x: f.x + wt * 11, y: f.y, r: 4, maxR: 26, color: '#ffffff', life: 10, maxLife: 10 });
-          } else {
-            f.vy = -14.2 * (this.M.js || 1) * (f.slow > 0 ? 0.8 : 1);
-            f.jumps = 0;
+          } else if (canGroundJump) {
+            f.vy = -15.6 * (this.M.js || 1) * (f.slow > 0 ? 0.8 : 1);
+            f.jumps = 1;
             this.burst(f.x, f.y + 24, '#ffffff', 6, 2.4, 12, false);
+          } else {
+            f.vy = -13.8 * (this.M.js || 1) * (f.slow > 0 ? 0.84 : 1);
+            f.jumps = Math.max(0, (f.jumps || 1) - 1);
+            this.burst(f.x, f.y + 22, '#e4e4e7', 7, 2.6, 13, false);
+            this.rings.push({ x: f.x, y: f.y + 20, r: 4, maxR: 28, color: 'rgba(255,255,255,0.75)', life: 11, maxLife: 11 });
           }
           f.ground = false;
           f.coyoteT = 0;
           f.jumpBuf = 0;
           f.jh = true;
           f.highJ = inp.y < -0.8;
-          f.headVy = (f.headVy || 0) + 3.2;
+          f.headVy = (f.headVy || 0) + 3.4;
           PartyAudio.play('jump');
         }
         if (inp.y >= -0.72) f.highJ = false;
 
-        // Variable jump cut + snappy Stick Fight fall gravity + fast-fall slam + wall slide friction
+        // Smooth variable jump + weighty fall gravity + fast-fall slam + wall slide friction
         const baseG = this.M.g || GRAV;
-        if (f.vy < -3.2 && !wantJ && !f.highJ) {
-          f.vy *= 0.86;
+        if (f.vy < -5.2 && !wantJ && !f.highJ) {
+          f.vy *= 0.91;
         }
-        const fastFall = !f.ground && inp.y > 0.72 ? 1.38 : 1.0;
-        f.vy = Math.min(isWallSliding ? 2.6 : 16, f.vy + baseG * (f.vy > 0 ? 1.12 * fastFall : 1.0));
+        const fastFall = !f.ground && inp.y > 0.72 && (f.dropT || 0) <= 0 ? 1.48 : 1.0;
+        f.vy = Math.min(isWallSliding ? 2.8 : 18, f.vy + baseG * (f.vy > 0 ? 1.28 * fastFall : 1.0));
         if (isWallSliding && this.t % 4 === 0) {
           this.burst(f.x + wt * 11, f.y + 4, '#d4d4d8', 1, 1.4, 10, false);
         }
@@ -1677,23 +1765,23 @@ export class FightEngine {
         const pvy = f.vy;
         this.moveBody(f);
         if (f.ground) {
-          f.jumps = 0;
-          f.coyoteT = 6;
+          f.jumps = 2;
+          f.coyoteT = 9;
         } else {
           f.coyoteT = Math.max(0, (f.coyoteT || 0) - 1);
         }
-        if (f.ground && !pg && pvy > 3.5) {
-          f.sq = Math.min(12, Math.round(pvy * 0.92));
-          f.headVy = (f.headVy || 0) + Math.min(6, pvy * 0.48);
-          this.burst(f.x, f.y + 26, '#dfe6ee', pvy > 10 ? 12 : 7, pvy > 10 ? 3.5 : 2.5, 16, false);
+        if (f.ground && !pg && pvy > 4.0) {
+          f.sq = Math.min(13, Math.round(pvy * 0.95));
+          f.headVy = (f.headVy || 0) + Math.min(7, pvy * 0.52);
+          this.burst(f.x, f.y + 26, '#dfe6ee', pvy > 10 ? 12 : 7, pvy > 10 ? 3.5 : 2.4, 16, false);
           if (pvy > 11.5) {
             this.rings.push({ x: f.x, y: f.y + 25, r: 5, maxR: 34, color: 'rgba(255,255,255,0.65)', life: 12, maxLife: 12 });
-            this.shake = Math.max(this.shake, 2.8);
+            this.shake = Math.max(this.shake, 3.0);
           }
         }
         if (f.sq > 0) f.sq--;
-        if (f.ground && Math.abs(f.vx) > 3.2 && this.t % 5 === 0) {
-          this.burst(f.x - f.dir * 8, f.y + 26, '#cfd8e0', 2, 1.5, 12, false);
+        if (f.ground && Math.abs(f.vx) > 3.6 && this.t % 9 === 0) {
+          this.burst(f.x - f.dir * 8, f.y + 26, '#cfd8e0', 2, 1.4, 12, false);
         }
 
         if (this.M.belts && f.ground) {
@@ -1708,8 +1796,8 @@ export class FightEngine {
         if (this.M.pads) {
           for (const pd of this.M.pads) {
             if (f.ground && Math.abs(f.x - pd[0]) < pd[2] / 2 && Math.abs(f.y + f.hh - pd[1]) < 4) {
-              f.vy = -18.2;
-              f.jumps = 0;
+              f.vy = -20.2;
+              f.jumps = 1;
               f.coyoteT = 0;
               f.ground = false;
               this.burst(f.x, f.y + 24, '#7dff9a', 12, 4, 18, true);
@@ -3434,7 +3522,8 @@ export class FightEngine {
       this.canvas.height = targetH;
     }
 
-    pollKeyboard(this.netRole !== null);
+    const singleHuman = this.netRole !== null || this.fs.filter((f) => !this.bots[f.index]).length <= 1;
+    pollKeyboard(singleHuman, this.bots);
     if (this.paused) {
       this.acc = 0;
       return;

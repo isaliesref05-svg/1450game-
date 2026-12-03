@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Bot,
   Coins,
   Home,
   Pause,
@@ -28,6 +29,7 @@ export interface ActiveMatchConfig {
   rounds: number;
   weapons: WeaponChoice[];
   loot: boolean;
+  bots: boolean[];
   onlineMode: boolean;
   netRole: 'host' | 'guest' | null;
 }
@@ -115,7 +117,8 @@ export function GameScreen({
               () => minigameEngine.serialize()
             );
           },
-        }
+        },
+        config.bots
       );
     } else {
       minigameEngine.start(
@@ -142,7 +145,8 @@ export function GameScreen({
               () => minigameEngine.serialize()
             );
           },
-        }
+        },
+        config.bots
       );
     }
 
@@ -206,11 +210,15 @@ export function GameScreen({
     onExitToMenu();
   };
 
-  const onlineAimMini =
-    config.onlineMode &&
+  const localHumanCount = config.onlineMode
+    ? 1
+    : Array.from({ length: config.playerCount }, (_, i) => i).filter((i) => !config.bots?.[i]).length;
+  const soloAimControl = config.onlineMode || (localHumanCount === 1 && !config.bots?.[0]);
+  const aimMini =
+    soloAimControl &&
     config.mode === 'minigames' &&
     config.mini === 'zombie';
-  const allowMouseAim = config.onlineMode && (config.mode === 'vs' || onlineAimMini);
+  const allowMouseAim = soloAimControl && (config.mode === 'vs' || aimMini);
 
   const updateMouseAim = (clientX: number, clientY: number) => {
     if (!allowMouseAim || paused || winnerState || zombieRevive) return;
@@ -263,20 +271,22 @@ export function GameScreen({
       />
 
       {/* Compact Top Monochrome HUD */}
-      <div className="pointer-events-none fixed top-2 left-2 right-2 z-30 flex items-center justify-between gap-2">
-        <div className="pointer-events-auto flex items-center gap-1.5 flex-wrap">
+      <div className="pointer-events-none fixed top-2 left-2 right-2 z-30 flex items-center justify-between gap-1.5 sm:gap-2">
+        <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 overflow-x-auto mono-scroll">
           {Array.from({ length: config.playerCount }).map((_, idx) => {
             const c = playerColors[idx] || PLAYER_COLORS[idx];
+            const isBot = !!config.bots?.[idx];
             return (
               <div
                 key={idx}
-                className="h-8 px-2.5 rounded-lg bg-zinc-950/85 backdrop-blur-md border border-zinc-800 flex items-center gap-1.5"
+                className="h-7 px-1.5 sm:h-8 sm:px-2.5 rounded-lg bg-zinc-950/85 backdrop-blur-md border border-zinc-800 flex items-center gap-1 sm:gap-1.5 shrink-0"
               >
-                <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: c }} />
-                <span className="text-[11px] font-semibold text-zinc-300 max-w-[64px] truncate">
+                <span className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full shrink-0" style={{ backgroundColor: c }} />
+                {isBot && <Bot className="w-3 h-3 text-cyan-300 shrink-0" />}
+                <span className="text-[10px] sm:text-[11px] font-semibold text-zinc-300 max-w-[46px] sm:max-w-[68px] truncate">
                   {PLAYER_NAMES[idx] || `P${idx + 1}`}
                 </span>
-                <span className="font-mono text-xs font-extrabold text-white ml-0.5">
+                <span className="font-mono text-[11px] sm:text-xs font-extrabold text-white ml-0.5">
                   {hudValues[idx] ?? 0}
                 </span>
               </div>
@@ -329,6 +339,7 @@ export function GameScreen({
           playerCount={config.playerCount}
           onlineMode={config.onlineMode}
           playerColors={playerColors}
+          botSlots={config.bots}
         />
       )}
 

@@ -92,7 +92,7 @@ export function HomeScreen({
                 </div>
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-white truncate">1 Cihaz</div>
-                  <div className="text-[10px] text-zinc-400 truncate">Eyni ekran</div>
+                  <div className="text-[10px] text-zinc-400 truncate">{playerCount} Nəfər · Eyni ekran</div>
                 </div>
               </div>
 

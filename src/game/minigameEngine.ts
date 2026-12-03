@@ -1,4 +1,5 @@
 import { PartyAudio } from './audio';
+import { resetBotStates, stepMiniBotInput } from './botAI';
 import { PartyEconomy } from './economy';
 import { roundRectPath } from './maps';
 import {
@@ -59,6 +60,7 @@ export interface MiniPlayer {
   sq: number;
   coyoteT: number;
   jumpBuf: number;
+  dropT: number;
   prevVx: number;
   prevVy: number;
   zHop: number;
@@ -365,6 +367,7 @@ export class MinigameEngine {
   private hitStop = 0;
   private rigs: RagdollRig[] = [];
   private deadRagdolls: { rig: RagdollRig; floorY?: number }[] = [];
+  private bots: boolean[] = [false, false, false, false];
 
   start(
     canvas: HTMLCanvasElement,
@@ -372,7 +375,8 @@ export class MinigameEngine {
     pCount: number,
     rounds: number,
     netRole: 'host' | 'guest' | null,
-    callbacks: MiniCallbacks
+    callbacks: MiniCallbacks,
+    bots?: boolean[]
   ) {
     this.stop();
     this.canvas = canvas;
@@ -390,6 +394,7 @@ export class MinigameEngine {
     this.currentRound = 1;
     this.netRole = netRole;
     this.callbacks = callbacks;
+    this.bots = [0, 1, 2, 3].map((i) => !!bots?.[i]);
     this.paused = false;
     this.zombieRevivePending = false;
     this.zombieRevivePrompt = null;
@@ -485,7 +490,8 @@ export class MinigameEngine {
       p.vx = 0;
       p.vy = 0;
       p.onGround = true;
-      p.jumpsLeft = 1;
+      p.jumpsLeft = 2;
+      p.dropT = 0;
       p.hp = 100;
       p.alive = true;
       p.invincible = 165;
@@ -699,7 +705,7 @@ export class MinigameEngine {
         raceX: 0,
         invincible: 0,
         onGround: true,
-        jumpsLeft: 1,
+        jumpsLeft: 2,
         jh: false,
         highJ: false,
         kingTicks: 0,
@@ -718,6 +724,7 @@ export class MinigameEngine {
         sq: 0,
         coyoteT: 0,
         jumpBuf: 0,
+        dropT: 0,
         prevVx: 0,
         prevVy: 0,
         zHop: 0,
@@ -828,7 +835,7 @@ export class MinigameEngine {
           p.vx = 0;
           p.vy = 0;
           p.onGround = true;
-          p.jumpsLeft = 1;
+          p.jumpsLeft = 2;
           p.angle = idx % 2 === 0 ? 0 : Math.PI;
           p.hp = 100;
           p.coins = 0;
@@ -1074,6 +1081,7 @@ export class MinigameEngine {
 
   private startRound() {
     resetInputs();
+    resetBotStates();
     this.zombieRevivePending = false;
     this.zombieRevivePrompt = null;
     this.callbacks?.onZombieRevivePrompt?.(null);
@@ -1206,7 +1214,7 @@ export class MinigameEngine {
       handTarget1,
       handTarget2,
       platforms: this.getSidePlatforms(),
-      gravity: 0.44,
+      gravity: 0.62,
       time: this.miniTick,
     });
   }
@@ -1310,7 +1318,7 @@ export class MinigameEngine {
       const keep = stepDeadRagdoll(
         entry.rig,
         sidePlats,
-        0.42,
+        0.62,
         isZombie ? this.zWorldW : this.cw,
         isZombie ? this.zGroundY + 90 : isInferno ? this.infWorldH + 90 : isAvalanche ? this.avaWorldH + 90 : this.ch + 40,
         true,
@@ -1332,14 +1340,47 @@ export class MinigameEngine {
       return;
     }
 
+    if (this.netRole !== 'guest') {
+      for (const p of this.players) {
+        if (p.alive && this.bots[p.index]) {
+          stepMiniBotInput({
+            player: p,
+            players: this.players,
+            minigame: this.currentMinigame,
+            cw: this.cw,
+            ch: this.ch,
+            tick: this.miniTick,
+            mPlats: this.mPlats,
+            coins: this.coins,
+            zombies: this.zombies,
+            zPlats: this.zPlats,
+            zBarrels: this.zBarrels,
+            zGroundY: this.zGroundY,
+            zWorldW: this.zWorldW,
+            meteors: this.meteors,
+            meteorGeysers: this.meteorGeysers,
+            infLavaY: this.infLavaY,
+            infSlags: this.infSlags,
+            stormBolts: this.stormBolts,
+            stormWave: this.stormWave,
+            avaY: this.avaY,
+            avaWorldH: this.avaWorldH,
+            avaGaps: this.avaGaps,
+          });
+        }
+      }
+    }
+
     const mDeckY = this.ch - 56;
     for (const p of this.players) {
       if (!p.alive) continue;
       const inp = inputPlayers[p.index];
 
       if (isZombie) {
-        const cap = 5.1;
-        const accel = p.onGround ? 1.06 : 0.72;
+        const cap = 4.85;
+        const reversing = Math.abs(inp.x) > 0.12 && Math.abs(p.vx) > 0.35 && Math.sign(inp.x) !== Math.sign(p.vx);
+        const baseAccel = p.onGround ? 0.66 : 0.45;
+        const accel = reversing ? baseAccel * 1.65 : baseAccel;
         if (Math.abs(inp.x) > 0.12) {
           if (inp.x > 0 && p.vx < cap) p.vx = Math.min(cap, p.vx + inp.x * accel);
           else if (inp.x < 0 && p.vx > -cap) p.vx = Math.max(-cap, p.vx + inp.x * accel);
@@ -1347,38 +1388,51 @@ export class MinigameEngine {
 
         const wantJ = inp.jump;
         if (wantJ && !p.jh) {
-          p.jumpBuf = 7;
+          p.jumpBuf = 10;
         } else if (!wantJ) {
           p.jh = false;
         }
         if (p.jumpBuf > 0) p.jumpBuf--;
+        if (p.dropT > 0) p.dropT--;
 
-        if (inp.y > 0.68 && p.onGround && p.y + 22 < this.zGroundY - 6) {
-          p.y += 7;
-          p.vy = 1.6;
+        const canGroundJump = p.onGround || p.coyoteT > 0;
+        const canDoubleJump = !canGroundJump && p.jumpsLeft > 0;
+
+        if (inp.y > 0.58 && p.onGround && p.y + 22 < this.zGroundY - 6) {
+          p.dropT = 16;
+          p.y += 6;
+          p.vy = 2.6;
           p.onGround = false;
           p.coyoteT = 0;
-        } else if (p.jumpBuf > 0 && (p.onGround || p.coyoteT > 0)) {
-          p.vy = -12.1;
+        } else if (p.jumpBuf > 0 && (canGroundJump || canDoubleJump)) {
+          if (canGroundJump) {
+            p.vy = -14.2;
+            p.jumpsLeft = 1;
+            this.spawnParticle(p.x, p.y + 20, '#d4d4d8', 5, 2.2, 12);
+          } else {
+            p.vy = -12.4;
+            p.jumpsLeft = Math.max(0, p.jumpsLeft - 1);
+            this.spawnParticle(p.x, p.y + 18, '#e4e4e7', 6, 2.4, 13);
+            this.spawnRing(p.x, p.y + 18, 26, 'rgba(255,255,255,0.75)', 11);
+          }
           p.onGround = false;
           p.coyoteT = 0;
           p.jumpBuf = 0;
-          p.jumpsLeft = 0;
           p.jh = true;
           p.highJ = inp.y < -0.8;
-          p.headVy += 2.8;
-          this.spawnParticle(p.x, p.y + 20, '#d4d4d8', 5, 2.2, 12);
+          p.headVy += 3.0;
           PartyAudio.play('jump');
         }
         if (inp.y >= -0.72) p.highJ = false;
-        if (p.vy < -2.6 && !wantJ && !p.highJ) p.vy *= 0.87;
+        if (p.vy < -4.8 && !wantJ && !p.highJ) p.vy *= 0.91;
 
         const footHh = 22;
         const prevBottom = p.y + footHh;
         const prevOnGround = p.onGround;
         const preLandVy = p.vy;
-        p.vy = Math.min(13.2, p.vy + 0.42 * (p.vy > 0 ? 1.14 : 1.0));
-        p.vx *= p.onGround ? (Math.abs(inp.x) > 0.12 ? 0.87 : 0.77) : 0.96;
+        const fastFall = !p.onGround && inp.y > 0.72 && p.dropT <= 0 ? 1.45 : 1.0;
+        p.vy = Math.min(16.8, p.vy + 0.62 * (p.vy > 0 ? 1.28 * fastFall : 1.0));
+        p.vx *= p.onGround ? (Math.abs(inp.x) > 0.12 ? 0.89 : 0.72) : 0.966;
         p.x += p.vx;
         p.y += p.vy;
 
@@ -1387,32 +1441,40 @@ export class MinigameEngine {
           p.y = this.zGroundY - footHh;
           p.vy = 0;
           p.onGround = true;
-          p.coyoteT = 6;
-          p.jumpsLeft = 1;
-        } else {
+          p.coyoteT = 9;
+          p.jumpsLeft = 2;
+        } else if (p.dropT <= 0) {
           for (const zp of this.zPlats) {
-            if (p.x + p.radius * 0.55 > zp.x && p.x - p.radius * 0.55 < zp.x + zp.w && p.vy >= 0) {
-              if (prevBottom <= zp.y + 11 && p.y + footHh >= zp.y) {
+            if (p.x + p.radius * 0.74 > zp.x && p.x - p.radius * 0.74 < zp.x + zp.w) {
+              const isSolidProp = zp.kind === 'car' || zp.kind === 'bus' || zp.kind === 'crate';
+              const stepCatch = isSolidProp && p.vy >= -2.5 && p.y + footHh >= zp.y && p.y + footHh <= zp.y + 14;
+              if ((p.vy >= 0 && prevBottom <= zp.y + 16 && p.y + footHh >= zp.y) || stepCatch) {
                 p.y = zp.y - footHh;
                 p.vy = 0;
                 p.onGround = true;
-                p.coyoteT = 6;
-                p.jumpsLeft = 1;
+                p.coyoteT = 9;
+                p.jumpsLeft = 2;
                 break;
               }
             }
           }
         }
         if (!p.onGround) p.coyoteT = Math.max(0, p.coyoteT - 1);
-        if (p.onGround && !prevOnGround && preLandVy > 3.2) {
-          p.sq = Math.min(10, Math.round(preLandVy * 0.85));
-          p.headVy += Math.min(5, preLandVy * 0.42);
+        if (p.onGround && !prevOnGround && preLandVy > 3.8) {
+          p.sq = Math.min(12, Math.round(preLandVy * 0.92));
+          p.headVy += Math.min(6, preLandVy * 0.48);
+          this.spawnParticle(p.x, p.y + 20, '#d4d4d8', 5, 2.2, 12);
+        }
+        if (p.onGround && Math.abs(p.vx) > 3.2 && this.miniTick % 9 === 0) {
+          this.spawnParticle(p.x - Math.sign(p.vx || 1) * 6, p.y + 21, '#a1a1aa', 1, 1.3, 10);
         }
         p.x = Math.max(p.radius + 14, Math.min(this.zWorldW - p.radius - 14, p.x));
       } else {
-        // Unified crisp side-view platformer physics for Meteor, Inferno, Storm & Avalanche
-        const cap = isAvalanche ? 5.5 : 5.35;
-        const accel = p.onGround ? 1.12 : 0.78;
+        // Weighty, responsive side-view platformer physics for Meteor, Inferno, Storm & Avalanche
+        const cap = isAvalanche ? 5.15 : 5.05;
+        const reversing = Math.abs(inp.x) > 0.12 && Math.abs(p.vx) > 0.35 && Math.sign(inp.x) !== Math.sign(p.vx);
+        const baseAccel = p.onGround ? 0.68 : 0.46;
+        const accel = reversing ? baseAccel * 1.65 : baseAccel;
         if (Math.abs(inp.x) > 0.12) {
           if (inp.x > 0 && p.vx < cap) p.vx = Math.min(cap, p.vx + inp.x * accel);
           else if (inp.x < 0 && p.vx > -cap) p.vx = Math.max(-cap, p.vx + inp.x * accel);
@@ -1420,11 +1482,12 @@ export class MinigameEngine {
 
         const wantJ = inp.jump;
         if (wantJ && !p.jh) {
-          p.jumpBuf = 7;
+          p.jumpBuf = 10;
         } else if (!wantJ) {
           p.jh = false;
         }
         if (p.jumpBuf > 0) p.jumpBuf--;
+        if (p.dropT > 0) p.dropT--;
 
         const floorLimit = isMeteor ? mDeckY - 6 : isInferno ? this.infWorldH - 89 : 99999;
         const canDropThrough =
@@ -1432,41 +1495,54 @@ export class MinigameEngine {
           p.y + 22 < floorLimit &&
           (isMeteor || isInferno || (isStorm && p.y + 22 < this.ch - 100));
 
-        if (inp.y > 0.68 && canDropThrough) {
-          p.y += 7;
-          p.vy = 1.6;
+        const canGroundJump = p.onGround || p.coyoteT > 0;
+        const canDoubleJump = !canGroundJump && p.jumpsLeft > 0;
+
+        if (inp.y > 0.58 && canDropThrough) {
+          p.dropT = 16;
+          p.y += 6;
+          p.vy = 2.6;
           p.onGround = false;
           p.coyoteT = 0;
-        } else if (p.jumpBuf > 0 && (p.onGround || p.coyoteT > 0)) {
-          p.vy = isInferno ? -12.6 : -12.0;
+        } else if (p.jumpBuf > 0 && (canGroundJump || canDoubleJump)) {
+          if (canGroundJump) {
+            p.vy = isInferno ? -14.8 : -14.2;
+            p.jumpsLeft = 1;
+            this.spawnParticle(p.x, p.y + 20, '#94a3b8', 5, 2.2, 12);
+          } else {
+            p.vy = isInferno ? -12.9 : -12.3;
+            p.jumpsLeft = Math.max(0, p.jumpsLeft - 1);
+            this.spawnParticle(p.x, p.y + 18, '#e2e8f0', 6, 2.4, 13);
+            this.spawnRing(p.x, p.y + 18, 26, 'rgba(255,255,255,0.75)', 11);
+          }
           p.onGround = false;
           p.coyoteT = 0;
           p.jumpBuf = 0;
-          p.jumpsLeft = 0;
           p.jh = true;
           p.highJ = inp.y < -0.8;
-          p.headVy += 2.8;
-          this.spawnParticle(p.x, p.y + 20, '#94a3b8', 5, 2.2, 12);
+          p.headVy += 3.0;
           PartyAudio.play('jump');
         }
         if (inp.y >= -0.72) p.highJ = false;
-        if (p.vy < -2.6 && !wantJ && !p.highJ) p.vy *= 0.87;
+        if (p.vy < -4.8 && !wantJ && !p.highJ) p.vy *= 0.91;
 
         const footHh = 22;
         const prevBottom = p.y + footHh;
         const prevOnGround = p.onGround;
         const preLandVy = p.vy;
-        p.vy = Math.min(13.4, p.vy + 0.42 * (p.vy > 0 ? 1.14 : 1.0));
-        p.vx *= p.onGround ? (Math.abs(inp.x) > 0.12 ? 0.87 : 0.77) : 0.96;
+        const fastFall = !p.onGround && inp.y > 0.72 && p.dropT <= 0 ? 1.45 : 1.0;
+        p.vy = Math.min(16.8, p.vy + 0.62 * (p.vy > 0 ? 1.28 * fastFall : 1.0));
+        p.vx *= p.onGround ? (Math.abs(inp.x) > 0.12 ? 0.89 : 0.72) : 0.966;
         p.x += p.vx;
         p.y += p.vy;
 
         p.onGround = false;
         for (const mp of this.mPlats) {
-          if (mp.spring && p.x + p.radius * 0.6 > mp.x && p.x - p.radius * 0.6 < mp.x + mp.w && p.vy >= 0) {
-            if (prevBottom <= mp.y + 12 && p.y + footHh >= mp.y) {
+          if (mp.spring && p.x + p.radius * 0.72 > mp.x && p.x - p.radius * 0.72 < mp.x + mp.w && p.vy >= 0) {
+            if (prevBottom <= mp.y + 14 && p.y + footHh >= mp.y) {
               p.y = mp.y - footHh;
-              p.vy = isInferno ? -16.4 : -14.8;
+              p.vy = isInferno ? -18.8 : -17.2;
+              p.jumpsLeft = 1;
               p.onGround = false;
               p.coyoteT = 0;
               p.headVy += 4;
@@ -1481,27 +1557,33 @@ export class MinigameEngine {
           p.y = mDeckY - footHh;
           p.vy = 0;
           p.onGround = true;
-          p.coyoteT = 6;
-          p.jumpsLeft = 1;
-        } else if (p.vy >= 0) {
+          p.coyoteT = 9;
+          p.jumpsLeft = 2;
+        } else if (p.dropT <= 0) {
           for (const mp of this.mPlats) {
             if (mp.spring) continue;
-            if (p.x + p.radius * 0.55 > mp.x && p.x - p.radius * 0.55 < mp.x + mp.w) {
-              if (prevBottom <= mp.y + 12 && p.y + footHh >= mp.y) {
+            if (p.x + p.radius * 0.74 > mp.x && p.x - p.radius * 0.74 < mp.x + mp.w) {
+              const isContainer = mp.kind === 'container';
+              const stepCatch = isContainer && p.vy >= -2.5 && p.y + footHh >= mp.y && p.y + footHh <= mp.y + 14;
+              if ((p.vy >= 0 && prevBottom <= mp.y + 15 && p.y + footHh >= mp.y) || stepCatch) {
                 p.y = mp.y - footHh;
                 p.vy = 0;
                 p.onGround = true;
-                p.coyoteT = 6;
-                p.jumpsLeft = 1;
+                p.coyoteT = 9;
+                p.jumpsLeft = 2;
                 break;
               }
             }
           }
         }
         if (!p.onGround) p.coyoteT = Math.max(0, p.coyoteT - 1);
-        if (p.onGround && !prevOnGround && preLandVy > 3.2) {
-          p.sq = Math.min(10, Math.round(preLandVy * 0.85));
-          p.headVy += Math.min(5, preLandVy * 0.42);
+        if (p.onGround && !prevOnGround && preLandVy > 3.8) {
+          p.sq = Math.min(12, Math.round(preLandVy * 0.92));
+          p.headVy += Math.min(6, preLandVy * 0.48);
+          this.spawnParticle(p.x, p.y + 20, '#cbd5e1', 5, 2.2, 12);
+        }
+        if (p.onGround && Math.abs(p.vx) > 3.2 && this.miniTick % 9 === 0) {
+          this.spawnParticle(p.x - Math.sign(p.vx || 1) * 6, p.y + 21, '#94a3b8', 1, 1.3, 10);
         }
         const edgePad = isInferno || isAvalanche ? 28 : 10;
         p.x = Math.max(p.radius + edgePad, Math.min(this.cw - p.radius - edgePad, p.x));
@@ -4621,7 +4703,8 @@ export class MinigameEngine {
       this.ch = cssH;
     }
 
-    pollKeyboard(this.netRole !== null);
+    const singleHuman = this.netRole !== null || this.players.filter((p) => !this.bots[p.index]).length <= 1;
+    pollKeyboard(singleHuman, this.bots);
     if (this.paused) {
       this.acc = 0;
       return;

@@ -52,6 +52,7 @@ import {
   bindKeyboardListeners,
   MapId,
   MinigameId,
+  PLAYER_NAMES,
   ScreenId,
   WeaponChoice,
 } from './game/types';
@@ -70,6 +71,7 @@ export default function App() {
   const [rounds, setRounds] = useState(3);
   const [lootMode, setLootMode] = useState(false);
   const [weapons, setWeapons] = useState<WeaponChoice[]>(['sword', 'sword', 'sword', 'sword']);
+  const [localBots, setLocalBots] = useState<boolean[]>([false, false, false, false]);
   const [activeMatch, setActiveMatch] = useState<ActiveMatchConfig | null>(null);
   const [rematchSignal, setRematchSignal] = useState(0);
 
@@ -289,6 +291,7 @@ export default function App() {
             rounds: cfg.rounds,
             weapons: cfg.weapons,
             loot: cfg.loot,
+            bots: Array.isArray(cfg.bots) ? [...cfg.bots] : [false, false, false, false],
             onlineMode: true,
             netRole: onlineManager.isHost() ? 'host' : 'guest',
           });
@@ -336,8 +339,26 @@ export default function App() {
     PartyAudio.toggleSfx();
   };
 
+  const toggleLocalBot = (idx: number) => {
+    if (idx < 1 || idx >= 4) return;
+    setLocalBots((prev) => {
+      const next = [...prev];
+      next[idx] = !next[idx];
+      return next;
+    });
+  };
+
+  const syncLocalPlayerNames = (bots: boolean[]) => {
+    PLAYER_NAMES[0] = PartyEconomy.name() || 'P1';
+    for (let i = 1; i < 4; i++) {
+      PLAYER_NAMES[i] = bots[i] ? `Bot P${i + 1}` : `P${i + 1}`;
+    }
+  };
+
   const startLocalVs = () => {
     onlineManager.cleanup();
+    const bots = [...localBots];
+    syncLocalPlayerNames(bots);
     setActiveMatch({
       mode: 'vs',
       map: selectedMap,
@@ -346,6 +367,7 @@ export default function App() {
       rounds,
       weapons: [...weapons],
       loot: lootMode,
+      bots,
       onlineMode: false,
       netRole: null,
     });
@@ -354,6 +376,8 @@ export default function App() {
 
   const startLocalMinigame = (miniId: MinigameId) => {
     onlineManager.cleanup();
+    const bots = [...localBots];
+    syncLocalPlayerNames(bots);
     setSelectedMini(miniId);
     setActiveMatch({
       mode: 'minigames',
@@ -363,6 +387,7 @@ export default function App() {
       rounds,
       weapons: [...weapons],
       loot: false,
+      bots,
       onlineMode: false,
       netRole: null,
     });
@@ -534,6 +559,7 @@ export default function App() {
       {screen === 'vsSetup' && (
         <VsSetupScreen
           playerCount={playerCount}
+          setPlayerCount={setPlayerCount}
           selectedMap={selectedMap}
           setSelectedMap={setSelectedMap}
           rounds={rounds}
@@ -548,6 +574,8 @@ export default function App() {
               return next;
             });
           }}
+          localBots={localBots}
+          onToggleBot={toggleLocalBot}
           playerColors={playerColors}
           onStartMatch={startLocalVs}
           onBack={() => setScreen('home')}
@@ -557,10 +585,14 @@ export default function App() {
       {screen === 'minigames' && (
         <MinigamesScreen
           playerCount={playerCount}
+          setPlayerCount={setPlayerCount}
           selectedMini={selectedMini}
           setSelectedMini={setSelectedMini}
           rounds={rounds}
           setRounds={setRounds}
+          localBots={localBots}
+          onToggleBot={toggleLocalBot}
+          playerColors={playerColors}
           onStartMinigame={startLocalMinigame}
           onBack={() => setScreen('home')}
         />
@@ -601,6 +633,10 @@ export default function App() {
           rematchSignal={rematchSignal}
           onToggleSound={handleToggleSound}
           onExitToMenu={() => {
+            PLAYER_NAMES[0] = PartyEconomy.name() || 'P1';
+            PLAYER_NAMES[1] = 'P2';
+            PLAYER_NAMES[2] = 'P3';
+            PLAYER_NAMES[3] = 'P4';
             setActiveMatch(null);
             setScreen('home');
           }}

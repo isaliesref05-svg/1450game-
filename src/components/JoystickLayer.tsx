@@ -7,6 +7,7 @@ interface JoystickLayerProps {
   playerCount: number;
   onlineMode: boolean;
   playerColors: string[];
+  botSlots?: boolean[];
 }
 
 interface StickState {
@@ -19,9 +20,9 @@ interface StickState {
 }
 
 const MAX_DIST = 34;
-const HOLD_UP_MS = 75;
+const HOLD_UP_MS = 35;
 
-export function JoystickLayer({ playerCount, onlineMode, playerColors }: JoystickLayerProps) {
+export function JoystickLayer({ playerCount, onlineMode, playerColors, botSlots }: JoystickLayerProps) {
   const [stickScale, setStickScale] = useState<'small' | 'normal' | 'large'>(() => PartyEconomy.joystickSize());
   const [onlineSplitButtons, setOnlineSplitButtons] = useState<boolean>(() => PartyEconomy.onlineSplitButtons());
   const [onlineControlsSwapped, setOnlineControlsSwapped] = useState<boolean>(() => PartyEconomy.onlineControlsSwapped());
@@ -34,15 +35,11 @@ export function JoystickLayer({ playerCount, onlineMode, playerColors }: Joystic
     });
   }, []);
 
-  const splitOnline = onlineMode && onlineSplitButtons;
-
   const visibleIndices = onlineMode
     ? [0]
-    : playerCount === 2
-      ? [0, 1]
-      : playerCount === 3
-        ? [0, 1, 2]
-        : [0, 1, 2, 3];
+    : Array.from({ length: playerCount }, (_, i) => i).filter((i) => !botSlots?.[i]);
+  const soloMode = onlineMode || (visibleIndices.length === 1 && visibleIndices[0] === 0);
+  const splitOnline = soloMode && onlineSplitButtons;
 
   const baseRefs = useRef<(HTMLDivElement | null)[]>([null, null, null, null]);
   const knobRefs = useRef<(HTMLDivElement | null)[]>([null, null, null, null]);
@@ -65,7 +62,7 @@ export function JoystickLayer({ playerCount, onlineMode, playerColors }: Joystic
       const s = statesRef.current[idx];
       const inp = inputPlayers[idx];
       const isJumpBtnDown = jumpTouchIdsRef.current[idx] !== null;
-      const inUpZone = s.id !== null && s.y < -0.58 && Math.abs(s.x) < 0.72;
+      const inUpZone = s.id !== null && s.y < -0.5 && Math.abs(s.x) < 0.88;
 
       if (inUpZone) {
         if (s.upHoldStart === null) s.upHoldStart = now;
@@ -379,10 +376,10 @@ export function JoystickLayer({ playerCount, onlineMode, playerColors }: Joystic
       window.removeEventListener('blur', clearAll);
       clearAll();
     };
-  }, [playerCount, onlineMode, splitOnline]);
+  }, [playerCount, onlineMode, splitOnline, soloMode, botSlots]);
 
   const cornerClass = (idx: number) => {
-    if (onlineMode) {
+    if (soloMode) {
       return onlineControlsSwapped
         ? 'bottom-3 right-3 sm:bottom-5 sm:right-5'
         : 'bottom-3 left-3 sm:bottom-5 sm:left-5';
@@ -424,7 +421,7 @@ export function JoystickLayer({ playerCount, onlineMode, playerColors }: Joystic
     <div className="pointer-events-none fixed inset-0 z-20 select-none">
       {visibleIndices.map((idx) => {
         const col = playerColors[idx] || PLAYER_COLORS[idx] || '#3b82f6';
-        const rightSide = !onlineMode && isRightCorner(idx);
+        const rightSide = !soloMode && isRightCorner(idx);
         return (
           <div
             key={idx}
@@ -464,13 +461,13 @@ export function JoystickLayer({ playerCount, onlineMode, playerColors }: Joystic
                   }}
                 >
                   <span className="text-[9px] sm:text-[10px] font-mono font-bold text-white drop-shadow">
-                    {onlineMode ? 'SİZ' : `P${idx + 1}`}
+                    {soloMode ? 'SİZ' : `P${idx + 1}`}
                   </span>
                 </div>
               </div>
 
-              {/* Dedicated Attack + Jump buttons beside each local joystick (2P) or Jump button (3P/4P) */}
-              {!onlineMode && (
+              {/* Dedicated Attack + Jump buttons beside each local multiplayer joystick */}
+              {!soloMode && (
                 <div className={`flex items-end gap-1.5 ${rightSide ? 'flex-row-reverse' : 'flex-row'}`}>
                   <button
                     ref={(el) => {
@@ -483,7 +480,7 @@ export function JoystickLayer({ playerCount, onlineMode, playerColors }: Joystic
                   >
                     <ChevronUp className="w-5 h-5 stroke-[2.75]" />
                   </button>
-                  {playerCount <= 2 && (
+                  {visibleIndices.length <= 2 && (
                     <button
                       ref={(el) => {
                         attackBtnRefs.current[idx] = el;
@@ -502,7 +499,7 @@ export function JoystickLayer({ playerCount, onlineMode, playerColors }: Joystic
             </div>
 
             <span className="px-2 py-0.5 rounded bg-zinc-950/75 border border-zinc-800 text-[9px] sm:text-[10px] font-semibold text-zinc-300 tracking-wide">
-              {onlineMode
+              {soloMode
                 ? splitOnline
                   ? 'Hərəkət / Nişan'
                   : 'Yuxarı = Hoppan · Burax = Zərbə'
@@ -512,8 +509,8 @@ export function JoystickLayer({ playerCount, onlineMode, playerColors }: Joystic
         );
       })}
 
-      {/* Dedicated Online Action Cluster (Opposite side from joystick) */}
-      {onlineMode && (
+      {/* Dedicated Solo/Online Action Cluster (Opposite side from joystick) */}
+      {soloMode && (
         <div
           className={`pointer-events-auto fixed ${onlineActionCornerClass} flex items-end gap-2.5 sm:gap-3.5 touch-none ${
             onlineControlsSwapped ? 'flex-row-reverse' : 'flex-row'

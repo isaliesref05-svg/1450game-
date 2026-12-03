@@ -84,6 +84,7 @@ export interface LobbyConfig {
   weapons: WeaponChoice[];
   loot: boolean;
   mini: MinigameId;
+  bots: boolean[];
 }
 
 export interface DiscoveredRoom {
@@ -197,6 +198,7 @@ class OnlineManager {
     weapons: ['sword', 'sword', 'sword', 'sword'],
     loot: false,
     mini: 'zombie',
+    bots: [false, false, false, false],
   };
   private netFrame = 0;
   private joinTimer: ReturnType<typeof setTimeout> | null = null;
@@ -225,7 +227,7 @@ class OnlineManager {
     roomName: '',
     lobbySlots: [null, null, null, null],
     lobbyReady: [true, false, false, false],
-    cfg: { ...this.cfg, weapons: [...this.cfg.weapons] },
+    cfg: { ...this.cfg, weapons: [...this.cfg.weapons], bots: [...this.cfg.bots] },
     discoveredRooms: [],
     roomsLoading: false,
     creating: false,
@@ -257,7 +259,7 @@ class OnlineManager {
       roomName: this.roomName,
       lobbySlots: [...this.lobbySlots],
       lobbyReady: [...this.lobbyReady],
-      cfg: { ...this.cfg, weapons: [...this.cfg.weapons] },
+      cfg: { ...this.cfg, weapons: [...this.cfg.weapons], bots: [...this.cfg.bots] },
       discoveredRooms: [...this.discoveredRooms],
       roomsLoading: this.roomsLoading,
       creating: this.creating,
@@ -271,9 +273,13 @@ class OnlineManager {
   isOnline = () => this.onlineFlag;
   isHost = () => this.isHostFlag;
   guestIndex = () => this.guestIdx;
-  connectedCount = () =>
+  humanCount = () =>
     this.isHostFlag
       ? Math.max(1, 1 + this.hostLinks.filter((c) => c.open).length)
+      : Math.max(1, this.lobbySlots.filter((n, idx) => !!n && !this.cfg.bots[idx]).length || 1);
+  connectedCount = () =>
+    this.isHostFlag
+      ? Math.max(1, this.lobbySlots.filter(Boolean).length || 1 + this.hostLinks.filter((c) => c.open).length)
       : Math.max(2, this.lobbySlots.filter(Boolean).length || 2);
 
   claimRegistry() {
@@ -616,6 +622,7 @@ class OnlineManager {
     this.savedJoinPassword = '';
     this.lobbySlots = [null, null, null, null];
     this.lobbyReady = [true, false, false, false];
+    this.cfg.bots = [false, false, false, false];
     PLAYER_NAMES[0] = PartyEconomy.name() || 'P1';
     PLAYER_NAMES[1] = 'P2';
     PLAYER_NAMES[2] = 'P3';
@@ -718,17 +725,31 @@ class OnlineManager {
         break;
       }
     }
+    if (freeSlot < 0) {
+      // Allow real human guests to take over a bot slot so bots never block friends
+      for (let s = MAX_ONLINE_SLOTS - 1; s >= 1; s--) {
+        if (this.cfg.bots[s]) {
+          freeSlot = s;
+          break;
+        }
+      }
+    }
     if (freeSlot < 0) freeSlot = this.hostLinks.length + 1;
     const gName = String(incomingPayload.name || '').trim().slice(0, 14) || `P${freeSlot + 1}`;
     const normIncoming = gName.toLowerCase();
     const hasDup = this.lobbySlots.some(
-      (existing) => existing !== null && existing.trim().toLowerCase() === normIncoming
+      (existing, idx) =>
+        idx !== freeSlot &&
+        !this.cfg.bots[idx] &&
+        existing !== null &&
+        existing.trim().toLowerCase() === normIncoming
     );
     if (hasDup) {
       link.send({ type: 'dupName' });
       setTimeout(() => link.close(), 200);
       return;
     }
+    this.cfg.bots[freeSlot] = false;
     link.slot = freeSlot;
     this.hostLinks.push(link);
     this.lobbySlots[freeSlot] = gName;
@@ -755,6 +776,7 @@ class OnlineManager {
     if (slot && slot >= 1 && slot < MAX_ONLINE_SLOTS) {
       this.lobbySlots[slot] = null;
       this.lobbyReady[slot] = false;
+      this.cfg.bots[slot] = false;
       PLAYER_NAMES[slot] = `P${slot + 1}`;
     }
     if (link.guestUid && this.fsRoomId) {
@@ -773,10 +795,15 @@ class OnlineManager {
     this.broadcastLobby();
     this.updateFirestoreRoomMeta();
     this.announceStart();
+    const hasBots = this.cfg.bots.some(Boolean);
     if (this.isGameActive() && this.hostLinks.length === 0) {
-      this.handlers?.onToast('Rəqib oyundan ayrıldı', 'error');
-      this.cleanup();
-      this.handlers?.onDisconnectToHome();
+      if (hasBots) {
+        this.handlers?.onToast('Rəqib oyundan ayrıldı — botlarla davam edilir', 'info');
+      } else {
+        this.handlers?.onToast('Rəqib oyundan ayrıldı', 'error');
+        this.cleanup();
+        this.handlers?.onDisconnectToHome();
+      }
     }
   }
 
@@ -784,7 +811,7 @@ class OnlineManager {
     if (!this.isHostFlag || !this.fsRoomId || !this.fsUid) return;
     const roomRef = doc(db, 'rooms', this.fsRoomId);
     void updateDoc(roomRef, {
-      playerCount: Math.max(1, Math.min(4, this.connectedCount())),
+      playerCount: Math.max(1, Math.min(4, this.humanCount())),
       status: statusOverride || (this.isGameActive() ? 'playing' : 'lobby'),
       updatedAt: Date.now(),
     }).catch(() => {});
@@ -1587,8 +1614,31 @@ class OnlineManager {
       ...this.cfg,
       ...partial,
       weapons: partial.weapons ? [...partial.weapons] : [...this.cfg.weapons],
+      bots: partial.bots ? [...partial.bots] : [...this.cfg.bots],
     };
     this.broadcastLobby();
+  }
+
+  toggleBotSlot(slot: number) {
+    if (!this.isHostFlag || slot < 1 || slot >= MAX_ONLINE_SLOTS) return;
+    const hasHuman = this.hostLinks.some((l) => l.open && l.slot === slot);
+    if (hasHuman) return;
+
+    const enableBot = !this.cfg.bots[slot];
+    this.cfg.bots[slot] = enableBot;
+    if (enableBot) {
+      const botName = `Bot P${slot + 1}`;
+      this.lobbySlots[slot] = botName;
+      this.lobbyReady[slot] = true;
+      PLAYER_NAMES[slot] = botName;
+    } else {
+      this.lobbySlots[slot] = null;
+      this.lobbyReady[slot] = false;
+      PLAYER_NAMES[slot] = `P${slot + 1}`;
+    }
+    PartyAudio.play('hit');
+    this.broadcastLobby();
+    this.announceStart();
   }
 
   toggleGuestReady() {
@@ -1602,17 +1652,39 @@ class OnlineManager {
 
   startLobbyMatch() {
     if (!this.isHostFlag) return;
-    const count = Math.max(2, this.connectedCount());
+    // Compact any sparse empty gaps before bot slots without moving connected human slots
+    for (let s = 1; s < MAX_ONLINE_SLOTS; s++) {
+      if (this.lobbySlots[s] && this.cfg.bots[s]) {
+        for (let target = 1; target < s; target++) {
+          if (!this.lobbySlots[target]) {
+            this.lobbySlots[target] = `Bot P${target + 1}`;
+            this.lobbyReady[target] = true;
+            this.cfg.bots[target] = true;
+            this.cfg.weapons[target] = this.cfg.weapons[s];
+            this.lobbySlots[s] = null;
+            this.lobbyReady[s] = false;
+            this.cfg.bots[s] = false;
+            break;
+          }
+        }
+      }
+    }
+    for (let i = 0; i < MAX_ONLINE_SLOTS; i++) {
+      PLAYER_NAMES[i] = this.lobbySlots[i] || (i === 0 ? 'Host' : `P${i + 1}`);
+    }
+    this.broadcastLobby();
+
+    const count = Math.max(2, this.lobbySlots.filter(Boolean).length);
     const payload = {
       type: 'start',
-      cfg: { ...this.cfg, players: count },
+      cfg: { ...this.cfg, bots: [...this.cfg.bots], players: count },
     };
     this.hostLinks.forEach((c) => {
       if (c.open) c.send(payload);
     });
     this.updateFirestoreRoomMeta('playing');
     this.announceStop();
-    this.handlers?.onStartGame({ ...this.cfg }, count);
+    this.handlers?.onStartGame({ ...this.cfg, weapons: [...this.cfg.weapons], bots: [...this.cfg.bots] }, count);
   }
 
   sendRematch() {
@@ -1704,7 +1776,13 @@ class OnlineManager {
           PLAYER_NAMES[i] = this.lobbySlots[i] || (i === 0 ? 'Host' : `P${i + 1}`);
         }
         if (d.cfg && typeof d.cfg === 'object') {
-          this.cfg = { ...this.cfg, ...(d.cfg as Partial<LobbyConfig>) };
+          const inc = d.cfg as Partial<LobbyConfig>;
+          this.cfg = {
+            ...this.cfg,
+            ...inc,
+            weapons: Array.isArray(inc.weapons) ? [...inc.weapons] : [...this.cfg.weapons],
+            bots: Array.isArray(inc.bots) ? [...inc.bots] : [...this.cfg.bots],
+          };
         }
         this.emit();
         this.handlers?.onLobbyJoined();
@@ -1714,7 +1792,13 @@ class OnlineManager {
         if (Array.isArray(d.slots)) this.lobbySlots = (d.slots as (string | null)[]).slice(0, 4);
         if (Array.isArray(d.ready)) this.lobbyReady = (d.ready as boolean[]).slice(0, 4);
         if (d.cfg && typeof d.cfg === 'object') {
-          this.cfg = { ...this.cfg, ...(d.cfg as Partial<LobbyConfig>) };
+          const inc = d.cfg as Partial<LobbyConfig>;
+          this.cfg = {
+            ...this.cfg,
+            ...inc,
+            weapons: Array.isArray(inc.weapons) ? [...inc.weapons] : [...this.cfg.weapons],
+            bots: Array.isArray(inc.bots) ? [...inc.bots] : [...this.cfg.bots],
+          };
         }
         for (let i = 0; i < MAX_ONLINE_SLOTS; i++) {
           PLAYER_NAMES[i] = this.lobbySlots[i] || (i === 0 ? 'Host' : `P${i + 1}`);
@@ -1731,7 +1815,15 @@ class OnlineManager {
       case 'start': {
         const sc = d.cfg as LobbyConfig & { players?: number };
         if (sc) {
-          this.cfg = { ...this.cfg, ...sc };
+          this.cfg = {
+            ...this.cfg,
+            ...sc,
+            weapons: Array.isArray(sc.weapons) ? [...sc.weapons] : [...this.cfg.weapons],
+            bots: Array.isArray(sc.bots) ? [...sc.bots] : [...this.cfg.bots],
+          };
+          for (let i = 0; i < MAX_ONLINE_SLOTS; i++) {
+            PLAYER_NAMES[i] = this.lobbySlots[i] || (this.cfg.bots[i] ? `Bot P${i + 1}` : i === 0 ? 'Host' : `P${i + 1}`);
+          }
           this.emit();
           this.handlers?.onStartGame(this.cfg, sc.players || this.connectedCount());
         }

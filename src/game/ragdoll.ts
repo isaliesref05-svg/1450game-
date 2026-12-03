@@ -241,14 +241,14 @@ function findGroundY(
 
 export function stepActiveRagdoll(rig: RagdollRig, p: RagdollDriveParams) {
   const s = rig.scale;
-  const g = p.gravity ?? 0.42;
+  const g = p.gravity ?? 0.64;
   rig.dir = p.dir;
 
   if (rig.stunT > 0) rig.stunT--;
 
-  // Smooth landing squash decay
-  const targetSquash = p.sq > 0 ? clamp(p.sq * 0.65, 0, 7) : 0;
-  rig.hipSquash += (targetSquash - rig.hipSquash) * 0.35;
+  // Smooth, weighty landing squash decay
+  const targetSquash = p.sq > 0 ? clamp(p.sq * 0.72, 0, 8.5) : 0;
+  rig.hipSquash += (targetSquash - rig.hipSquash) * 0.36;
 
   const stunRatio = rig.stunT > 0 ? rig.stunT / Math.max(1, rig.maxStun) : 0;
   // Stiffness drops sharply during stagger so the body visibly collapses/whiplashes
@@ -268,7 +268,7 @@ export function stepActiveRagdoll(rig: RagdollRig, p: RagdollDriveParams) {
     rig.rHand,
   ];
   for (let i = 0; i < nodes.length; i++) {
-    integrateNode(nodes[i], 0.84, g * 0.34, 24);
+    integrateNode(nodes[i], 0.8, g * 0.42, 24);
   }
 
   // Pelvis anchor follows authoritative physics body
@@ -301,7 +301,7 @@ export function stepActiveRagdoll(rig: RagdollRig, p: RagdollDriveParams) {
   pullNode(rig.pelvis, basePelvisX, basePelvisY, 0.65 + 0.25 * stiff);
 
   // Spine lean & head secondary spring
-  const leanTarget = clamp(p.vx * 1.45 + p.dir * (run * 2.2), -10 * s, 10 * s);
+  const leanTarget = clamp(p.vx * 1.55 + p.dir * (run * 2.5), -11 * s, 11 * s);
   const chestTargetX = basePelvisX + leanTarget;
   const chestTargetY = basePelvisY - (17.2 - rig.hipSquash * 0.35) * s;
   pullNode(rig.chest, chestTargetX, chestTargetY, 0.38 * stiff);
@@ -322,19 +322,19 @@ export function stepActiveRagdoll(rig: RagdollRig, p: RagdollDriveParams) {
     pullNode(rig.rKnee, basePelvisX + p.wallSlide * 3 * s, basePelvisY + 4 * s, 0.3 * stiff);
     pullNode(rig.lKnee, basePelvisX - p.wallSlide * 3 * s, basePelvisY + 9 * s, 0.3 * stiff);
   } else if (p.ground) {
-    const sp0 = 5.6 * (1 - run) * s;
+    const sp0 = 6.2 * (1 - run) * s;
     const sinA = Math.sin(p.phase);
     const sinB = Math.sin(p.phase + Math.PI);
-    const liftA = Math.max(0, Math.cos(p.phase)) * 10.5 * run * s;
-    const liftB = Math.max(0, Math.cos(p.phase + Math.PI)) * 10.5 * run * s;
+    const liftA = Math.max(0, Math.cos(p.phase)) * 9.2 * run * s;
+    const liftB = Math.max(0, Math.cos(p.phase + Math.PI)) * 9.2 * run * s;
 
     const fxA = basePelvisX + sinA * 14.2 * run * s + sp0 * p.dir;
     const fxB = basePelvisX + sinB * 14.2 * run * s - sp0 * p.dir;
     const gYA = findGroundY(fxA, basePelvisY, groundY, p.platforms);
     const gYB = findGroundY(fxB, basePelvisY, groundY, p.platforms);
 
-    pullNode(rig.rFoot, fxA, gYA - liftA, 0.56 * stiff);
-    pullNode(rig.lFoot, fxB, gYB - liftB, 0.56 * stiff);
+    pullNode(rig.rFoot, fxA, gYA - liftA, 0.58 * stiff);
+    pullNode(rig.lFoot, fxB, gYB - liftB, 0.58 * stiff);
 
     // Knee forward anatomical hint
     pullNode(
@@ -350,11 +350,11 @@ export function stepActiveRagdoll(rig: RagdollRig, p: RagdollDriveParams) {
       0.34 * stiff
     );
   } else {
-    // Midair dynamic flail & velocity trail
-    const airVel = clamp(0.75 + Math.hypot(p.vx, p.vy) * 0.075, 0.7, 1.85);
-    const flailA = Math.sin(p.time * 0.42 + rig.index) * 5.2 * airVel * s;
-    const flailB = Math.cos(p.time * 0.36 + rig.index * 1.4) * 4.5 * airVel * s;
-    const tuck = p.vy < -1 ? -6.5 * s : 2.5 * s;
+    // Midair weighted pose & velocity trail
+    const airVel = clamp(0.7 + Math.hypot(p.vx, p.vy) * 0.06, 0.65, 1.55);
+    const flailA = Math.sin(p.time * 0.34 + rig.index) * 3.8 * airVel * s;
+    const flailB = Math.cos(p.time * 0.3 + rig.index * 1.4) * 3.4 * airVel * s;
+    const tuck = p.vy < -1 ? -5.8 * s : 3.2 * s;
 
     pullNode(
       rig.rFoot,

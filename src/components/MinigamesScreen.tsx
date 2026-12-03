@@ -1,25 +1,33 @@
 import { useMemo } from 'react';
-import { ArrowLeft, Play, Shuffle } from 'lucide-react';
+import { ArrowLeft, Bot, Play, Shuffle, User } from 'lucide-react';
 import { PartyAudio } from '../game/audio';
 import { MINIGAME_ARTWORK, getMinigamePng } from '../game/pngAssets';
-import { MINIGAME_LIST, MinigameId } from '../game/types';
+import { MINIGAME_LIST, MinigameId, PLAYER_COLORS } from '../game/types';
 
 interface MinigamesScreenProps {
   playerCount: number;
+  setPlayerCount: (n: number) => void;
   selectedMini: MinigameId;
   setSelectedMini: (id: MinigameId) => void;
   rounds: number;
   setRounds: (r: number) => void;
+  localBots: boolean[];
+  onToggleBot: (idx: number) => void;
+  playerColors: string[];
   onStartMinigame: (id: MinigameId) => void;
   onBack: () => void;
 }
 
 export function MinigamesScreen({
   playerCount,
+  setPlayerCount,
   selectedMini,
   setSelectedMini,
   rounds,
   setRounds,
+  localBots,
+  onToggleBot,
+  playerColors,
   onStartMinigame,
   onBack,
 }: MinigamesScreenProps) {
@@ -84,6 +92,60 @@ export function MinigamesScreen({
             ))}
           </div>
         </div>
+      </div>
+
+      {/* Player Count & Bot Lineup Strip */}
+      <div className="shrink-0 px-3 sm:px-4 py-1.5 bg-[#0b0c0f] border-b border-zinc-800/80 flex items-center gap-1.5 overflow-x-auto mono-scroll">
+        <div className="shrink-0 flex rounded-lg bg-zinc-900 border border-zinc-800 p-0.5 mr-1">
+          {[2, 3, 4].map((cnt) => (
+            <button
+              key={cnt}
+              type="button"
+              onClick={() => {
+                PartyAudio.play('hit');
+                setPlayerCount(cnt);
+              }}
+              className={`h-6 px-2 rounded-md text-[11px] font-mono font-extrabold transition ${
+                playerCount === cnt ? 'bg-white text-zinc-950' : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              {cnt}P
+            </button>
+          ))}
+        </div>
+        <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-500 mr-0.5 shrink-0">
+          Heyət:
+        </span>
+        {Array.from({ length: playerCount }).map((_, idx) => {
+          const isBot = idx > 0 && !!localBots[idx];
+          const col = playerColors[idx] || PLAYER_COLORS[idx] || '#3b82f6';
+          return (
+            <button
+              key={idx}
+              type="button"
+              disabled={idx === 0}
+              onClick={() => {
+                if (idx === 0) return;
+                PartyAudio.play('hit');
+                onToggleBot(idx);
+              }}
+              className={`shrink-0 h-7 px-2.5 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 transition ${
+                idx === 0
+                  ? 'bg-zinc-900/70 border-zinc-800 text-zinc-200 cursor-default'
+                  : isBot
+                    ? 'bg-cyan-500/15 border-cyan-400/60 text-cyan-200 hover:bg-cyan-500/25 active:scale-95'
+                    : 'bg-zinc-900 border-zinc-700 text-zinc-200 hover:border-zinc-500 active:scale-95'
+              }`}
+            >
+              <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: col }} />
+              <span>P{idx + 1}</span>
+              <span className="text-[9px] font-mono uppercase opacity-80 flex items-center gap-0.5">
+                {isBot ? <Bot className="w-3 h-3 text-cyan-300" /> : <User className="w-3 h-3 text-zinc-400" />}
+                {isBot ? 'Bot' : 'İnsan'}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       {/* 5-card Symmetric Showcase Grid: 1+2+2 on portrait mobile, 2+3 on landscape/desktop */}

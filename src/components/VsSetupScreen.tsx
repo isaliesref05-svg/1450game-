@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { ArrowLeft, Box, Play, Shuffle, Swords } from 'lucide-react';
+import { ArrowLeft, Bot, Box, Play, Shuffle, Swords, User } from 'lucide-react';
 import { PartyAudio } from '../game/audio';
 import { PartyEconomy } from '../game/economy';
 import { getMapPng, getWeaponPng } from '../game/pngAssets';
@@ -13,6 +13,7 @@ import {
 
 interface VsSetupScreenProps {
   playerCount: number;
+  setPlayerCount: (n: number) => void;
   selectedMap: MapId;
   setSelectedMap: (m: MapId) => void;
   rounds: number;
@@ -21,6 +22,8 @@ interface VsSetupScreenProps {
   setLootMode: (l: boolean) => void;
   weapons: WeaponChoice[];
   setWeaponForPlayer: (idx: number, w: WeaponChoice) => void;
+  localBots: boolean[];
+  onToggleBot: (idx: number) => void;
   playerColors: string[];
   onStartMatch: () => void;
   onBack: () => void;
@@ -28,6 +31,7 @@ interface VsSetupScreenProps {
 
 export function VsSetupScreen({
   playerCount,
+  setPlayerCount,
   selectedMap,
   setSelectedMap,
   rounds,
@@ -36,6 +40,8 @@ export function VsSetupScreen({
   setLootMode,
   weapons,
   setWeaponForPlayer,
+  localBots,
+  onToggleBot,
   playerColors,
   onStartMatch,
   onBack,
@@ -206,14 +212,44 @@ export function VsSetupScreen({
             </div>
           </div>
 
-          {/* Per-Player Weapon Rows (NO color picker here; managed in Shop) */}
+          {/* Player Count (2P/3P/4P) & Bot Switcher right on Map Screen */}
+          <div className="rounded-xl bg-[#131418] border border-zinc-800 p-2 flex items-center justify-between gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-zinc-400 shrink-0">
+              Oyunçu (1 Cihaz)
+            </span>
+            <div className="flex rounded-lg bg-zinc-900 border border-zinc-800 p-0.5 gap-0.5">
+              {[2, 3, 4].map((cnt) => {
+                const active = playerCount === cnt;
+                return (
+                  <button
+                    key={cnt}
+                    type="button"
+                    onClick={() => {
+                      PartyAudio.play('hit');
+                      setPlayerCount(cnt);
+                    }}
+                    className={`h-7 px-2.5 rounded-md text-xs font-mono font-extrabold transition ${
+                      active ? 'bg-white text-zinc-950' : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {cnt}P
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Per-Player Weapon & Human/Bot Rows */}
           {Array.from({ length: playerCount }).map((_, idx) => {
             const pCol = playerColors[idx] || PartyEconomy.color(idx);
             const curWep = weapons[idx] || 'sword';
+            const isBot = idx > 0 && !!localBots[idx];
             return (
               <div
                 key={idx}
-                className="rounded-xl bg-[#131418] border border-zinc-800 p-2.5 flex flex-col gap-2"
+                className={`rounded-xl border p-2.5 flex flex-col gap-2 ${
+                  isBot ? 'bg-[#10181d] border-cyan-500/40' : 'bg-[#131418] border-zinc-800'
+                }`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
@@ -224,8 +260,25 @@ export function VsSetupScreen({
                       P{idx + 1}
                     </span>
                     <span className="text-xs font-bold text-white truncate">
-                      {PLAYER_NAMES[idx] || `Oyunçu ${idx + 1}`}
+                      {isBot ? `Bot P${idx + 1}` : PLAYER_NAMES[idx] || `Oyunçu ${idx + 1}`}
                     </span>
+                    {idx > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          PartyAudio.play('hit');
+                          onToggleBot(idx);
+                        }}
+                        className={`px-2 py-0.5 rounded-md border text-[10px] font-bold flex items-center gap-1 shrink-0 transition active:scale-95 ${
+                          isBot
+                            ? 'bg-cyan-500/20 border-cyan-400/60 text-cyan-200'
+                            : 'bg-zinc-900 border-zinc-700 text-zinc-300 hover:border-zinc-500'
+                        }`}
+                      >
+                        {isBot ? <Bot className="w-3 h-3" /> : <User className="w-3 h-3" />}
+                        <span>{isBot ? 'Bot' : 'İnsan'}</span>
+                      </button>
+                    )}
                   </div>
                   <span className="text-[10px] font-mono text-zinc-400">
                     {lootMode ? 'Sandıq Loot' : WEAPON_LIST.find((w) => w.id === curWep)?.name}
